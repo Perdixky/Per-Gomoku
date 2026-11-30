@@ -11,6 +11,7 @@ import {
   NetworkConfig,
   peerOptions,
   rtcConfig,
+  resolveNetworkConfig,
   saveNetworkConfig,
 } from './networkConfig';
 import {
@@ -112,6 +113,7 @@ export function useP2PConnection(options: UseP2POptions) {
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const pingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const connectedRef = useRef(false);
+  const activeConfigRef = useRef<NetworkConfig | null>(null);
 
   const later = useCallback((fn: () => void, ms: number) => {
     const timer = setTimeout(() => {
@@ -248,7 +250,11 @@ export function useP2PConnection(options: UseP2POptions) {
         rawSend({ type: 'PING', ts: Date.now() });
         getConnectionRoute(pc)
           .then((value) => {
-            if (generation.current === session) setRoute(value);
+            if (
+              generation.current === session &&
+              (connRef.current?.peerConnection === pc || pcRef.current === pc)
+            )
+              setRoute(value);
           })
           .catch(() => {});
       };
@@ -288,7 +294,7 @@ export function useP2PConnection(options: UseP2POptions) {
     [fail, later]
   );
   const begin = useCallback(
-    (
+    async (
       activeRole: 'host' | 'guest',
       activeMethod: ConnectionMethod,
       code: string
@@ -309,13 +315,20 @@ export function useP2PConnection(options: UseP2POptions) {
       setManualAnswerCode('');
       setRoute('unknown');
       abortRef.current = new AbortController();
-      return {
-        session: generation.current,
-        config,
-        signal: abortRef.current.signal,
-      };
+      const signal = abortRef.current.signal;
+      const session = generation.current;
+      try {
+        const resolved = await resolveNetworkConfig(config, signal);
+        if (generation.current !== session) return null;
+        activeConfigRef.current = resolved;
+        return { session, config: resolved, signal };
+      } catch (error) {
+        if (generation.current === session)
+          fail(error instanceof Error ? error.message : '无法获取联机凭据。');
+        return null;
+      }
     },
-    [cleanup, initialConfig.error]
+    [cleanup, fail, initialConfig.error]
   );
   const bindConnection = useCallback(
     (
@@ -335,12 +348,15 @@ export function useP2PConnection(options: UseP2POptions) {
           fail(connectionFailure(config));
       }, CONNECT_TIMEOUT);
       const onOpen = () => {
-        if (generation.current !== session) return;
+        if (generation.current !== session || connRef.current !== conn) return;
         cancelTimeout();
         monitor(conn.peerConnection, session, config);
         opened(session, activeRole, 'peerjs', conn.peerConnection);
       };
-      conn.on('data', incoming);
+      conn.on('data', (data) => {
+        if (generation.current === session && connRef.current === conn)
+          incoming(data);
+      });
       conn.on('close', () => {
         if (generation.current !== session || connRef.current !== conn) return;
         cancelTimeout();
@@ -355,7 +371,8 @@ export function useP2PConnection(options: UseP2POptions) {
         if (wasConnected) callbacks.current.onDisconnected('对手已断开连接');
       });
       conn.on('error', () => {
-        if (generation.current === session) fail(connectionFailure(config));
+        if (generation.current === session && connRef.current === conn)
+          fail(connectionFailure(config));
       });
       if (conn.open) onOpen();
       else conn.on('open', onOpen);
@@ -363,8 +380,8 @@ export function useP2PConnection(options: UseP2POptions) {
     [fail, incoming, later, monitor, opened, stopPing]
   );
   const startPeer = useCallback(
-    (activeRole: 'host' | 'guest', code: string, retry = 0) => {
-      const context = begin(activeRole, 'peerjs', code);
+    async (activeRole: 'host' | 'guest', code: string, retry = 0) => {
+      const context = await begin(activeRole, 'peerjs', code);
       if (!context) return;
       const { config, session } = context;
       let peer: Peer;
@@ -502,7 +519,7 @@ export function useP2PConnection(options: UseP2POptions) {
       };
       channel.onerror = () => {
         if (generation.current === session)
-          fail(connectionFailure(configRef.current!));
+          fail(connectionFailure(activeConfigRef.current!));
       };
       if (channel.readyState === 'open')
         channel.onopen(null as unknown as Event);
@@ -519,8 +536,8 @@ export function useP2PConnection(options: UseP2POptions) {
     [fail, later]
   );
   const createManualOffer = useCallback(async (): Promise<string> => {
-    const context = begin('host', 'manual_sdp', 'SDP-DIRECT');
-    if (!context) throw new Error(initialConfig.error!);
+    const context = await begin('host', 'manual_sdp', 'SDP-DIRECT');
+    if (!context) throw new Error('联机初始化失败或已取消。');
     const { session, config, signal } = context;
     try {
       const pc = new RTCPeerConnection(rtcConfig(config));
@@ -551,8 +568,8 @@ export function useP2PConnection(options: UseP2POptions) {
   }, [begin, bindManualChannel, fail, initialConfig.error, monitor]);
   const acceptManualOffer = useCallback(
     async (code: string): Promise<string> => {
-      const context = begin('guest', 'manual_sdp', 'SDP-DIRECT');
-      if (!context) throw new Error(initialConfig.error!);
+      const context = await begin('guest', 'manual_sdp', 'SDP-DIRECT');
+      if (!context) throw new Error('联机初始化失败或已取消。');
       const { session, config, signal } = context;
       try {
         const offer = decodeDescription(code, 'offer');

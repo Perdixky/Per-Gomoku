@@ -307,107 +307,204 @@ test('canceling a pending offer cannot change a subsequent room state', async ({
   expect(await page.evaluate(() => window.connection.errorMessage)).toBeNull();
 });
 
-test('forced TURN exchanges real data when test credentials are supplied', async ({
-  browser,
+for (const method of ['peerjs', 'manual_sdp'] as const) {
+  test(`forced TURN exchanges real data via ${method} when test credentials are supplied`, async ({
+    browser,
+  }) => {
+    test.skip(
+      !process.env.TEST_TURN_URLS ||
+        !process.env.TEST_TURN_USERNAME ||
+        !process.env.TEST_TURN_CREDENTIAL,
+      'Provide TURN test credentials to validate the relay data path.'
+    );
+    test.setTimeout(90000);
+    const a = await browser.newContext();
+    const b = await browser.newContext();
+    try {
+      const host = await a.newPage();
+      const guest = await b.newPage();
+      await init(host);
+      await init(guest);
+      const config = {
+        iceServers: [
+          {
+            urls: JSON.parse(process.env.TEST_TURN_URLS!),
+            username: process.env.TEST_TURN_USERNAME!,
+            credential: process.env.TEST_TURN_CREDENTIAL!,
+          },
+        ],
+        iceTransportPolicy: 'relay' as const,
+        signalingUrl,
+      };
+      await host.evaluate(
+        (next) => window.connection.configureNetwork(next),
+        config
+      );
+      await guest.evaluate(
+        (next) => window.connection.configureNetwork(next),
+        config
+      );
+      if (method === 'peerjs') {
+        await host.evaluate(() => window.connection.createPeerRoom('TURN23'));
+        await expect
+          .poll(() => host.evaluate(() => window.connection.status), {
+            timeout: 15000,
+          })
+          .toBe('waiting_for_peer');
+        await guest.evaluate(() => window.connection.joinPeerRoom('TURN23'));
+      } else {
+        const offer = await host.evaluate(() =>
+          window.connection.createManualOffer()
+        );
+        const answer = await guest.evaluate(
+          (code) => window.connection.acceptManualOffer(code),
+          offer
+        );
+        await host.evaluate(
+          (code) => window.connection.completeManualAnswer(code),
+          answer
+        );
+      }
+      await expect
+        .poll(() => host.evaluate(() => window.connection.status), {
+          timeout: 45000,
+        })
+        .toBe('connected');
+      await expect
+        .poll(() => guest.evaluate(() => window.connection.status), {
+          timeout: 10000,
+        })
+        .toBe('connected');
+      expect(
+        await host.evaluate(() =>
+          window.connection.sendMessage({
+            type: 'CHAT',
+            id: 'turn-host',
+            text: 'relay-host',
+            senderName: 'Host',
+            timestamp: 1,
+          })
+        )
+      ).toBe(true);
+      expect(
+        await guest.evaluate(() =>
+          window.connection.sendMessage({
+            type: 'CHAT',
+            id: 'turn-guest',
+            text: 'relay-guest',
+            senderName: 'Guest',
+            timestamp: 1,
+          })
+        )
+      ).toBe(true);
+      await expect
+        .poll(() =>
+          host.evaluate(() =>
+            window.messages.some(
+              (m) => m.type === 'CHAT' && m.text === 'relay-guest'
+            )
+          )
+        )
+        .toBe(true);
+      await expect
+        .poll(() =>
+          guest.evaluate(() =>
+            window.messages.some(
+              (m) => m.type === 'CHAT' && m.text === 'relay-host'
+            )
+          )
+        )
+        .toBe(true);
+      await expect
+        .poll(() => host.evaluate(() => window.connection.route))
+        .toBe('relay');
+      await expect
+        .poll(() => guest.evaluate(() => window.connection.route))
+        .toBe('relay');
+    } finally {
+      await a.close();
+      await b.close();
+    }
+  });
+}
+
+test('automatically fetches fresh TURN usage credentials for each new room without persisting them', async ({
+  page,
 }) => {
-  test.skip(
-    !process.env.TEST_TURN_URLS ||
-      !process.env.TEST_TURN_USERNAME ||
-      !process.env.TEST_TURN_CREDENTIAL,
-    'Provide TURN test credentials to validate the relay data path.'
+  await init(page);
+  let issued = 0;
+  await page.route('**/test-ice', (route) =>
+    route.fulfill({
+      json: { iceServers: [{ ...turn, username: `temporary-${++issued}` }] },
+    })
   );
-  test.setTimeout(90000);
-  const a = await browser.newContext();
-  const b = await browser.newContext();
-  try {
-    const host = await a.newPage();
-    const guest = await b.newPage();
-    await init(host);
-    await init(guest);
-    const config = {
-      iceServers: [
-        {
-          urls: JSON.parse(process.env.TEST_TURN_URLS!),
-          username: process.env.TEST_TURN_USERNAME!,
-          credential: process.env.TEST_TURN_CREDENTIAL!,
-        },
-      ],
-      iceTransportPolicy: 'relay' as const,
-      signalingUrl,
-    };
-    await host.evaluate(
-      (next) => window.connection.configureNetwork(next),
-      config
-    );
-    await guest.evaluate(
-      (next) => window.connection.configureNetwork(next),
-      config
-    );
-    await host.evaluate(() => window.connection.createPeerRoom('TURN23'));
-    await expect
-      .poll(() => host.evaluate(() => window.connection.status), {
-        timeout: 15000,
-      })
-      .toBe('waiting_for_peer');
-    await guest.evaluate(() => window.connection.joinPeerRoom('TURN23'));
-    await expect
-      .poll(() => host.evaluate(() => window.connection.status), {
-        timeout: 45000,
-      })
-      .toBe('connected');
-    await expect
-      .poll(() => guest.evaluate(() => window.connection.status), {
-        timeout: 10000,
-      })
-      .toBe('connected');
-    expect(
-      await host.evaluate(() =>
-        window.connection.sendMessage({
-          type: 'CHAT',
-          id: 'turn-host',
-          text: 'relay-host',
-          senderName: 'Host',
-          timestamp: 1,
-        })
-      )
-    ).toBe(true);
-    expect(
-      await guest.evaluate(() =>
-        window.connection.sendMessage({
-          type: 'CHAT',
-          id: 'turn-guest',
-          text: 'relay-guest',
-          senderName: 'Guest',
-          timestamp: 1,
-        })
-      )
-    ).toBe(true);
-    await expect
-      .poll(() =>
-        host.evaluate(() =>
-          window.messages.some(
-            (m) => m.type === 'CHAT' && m.text === 'relay-guest'
-          )
-        )
-      )
-      .toBe(true);
-    await expect
-      .poll(() =>
-        guest.evaluate(() =>
-          window.messages.some(
-            (m) => m.type === 'CHAT' && m.text === 'relay-host'
-          )
-        )
-      )
-      .toBe(true);
-    await expect
-      .poll(() => host.evaluate(() => window.connection.route))
-      .toBe('relay');
-    await expect
-      .poll(() => guest.evaluate(() => window.connection.route))
-      .toBe('relay');
-  } finally {
-    await a.close();
-    await b.close();
-  }
+  await page.evaluate(
+    (url) =>
+      window.connection.configureNetwork({
+        iceServers: [],
+        iceTransportPolicy: 'relay',
+        signalingUrl: url,
+        credentialsUrl: 'http://127.0.0.1:3000/test-ice',
+      }),
+    signalingUrl
+  );
+  await page.evaluate(() => window.connection.createPeerRoom('AUTO23'));
+  await expect
+    .poll(() => page.evaluate(() => window.connection.status))
+    .toBe('waiting_for_peer');
+  expect(issued).toBe(1);
+  expect(
+    await page.evaluate(() => sessionStorage.getItem('gomoku-network-v1'))
+  ).not.toContain('temporary-');
+  await page.evaluate(() => window.connection.createPeerRoom('AUTO24'));
+  await expect
+    .poll(() => page.evaluate(() => window.connection.status))
+    .toBe('waiting_for_peer');
+  expect(issued).toBe(2);
+});
+
+test('credential-service failure is reported and canceling a fetch cannot change a new room', async ({
+  page,
+}) => {
+  await init(page);
+  await page.route('**/test-ice', (route) =>
+    route.fulfill({ status: 429, json: { error: 'Rate limited' } })
+  );
+  await page.evaluate(
+    (url) =>
+      window.connection.configureNetwork({
+        iceServers: [],
+        iceTransportPolicy: 'relay',
+        signalingUrl: url,
+        credentialsUrl: 'http://127.0.0.1:3000/test-ice',
+      }),
+    signalingUrl
+  );
+  await page.evaluate(() => window.connection.createPeerRoom('FAIL23'));
+  await expect
+    .poll(() => page.evaluate(() => window.connection.status))
+    .toBe('error');
+  expect(await page.evaluate(() => window.connection.errorMessage)).toContain(
+    '过于频繁'
+  );
+  await page.unroute('**/test-ice');
+  await page.route('**/test-ice', async (route) => {
+    await new Promise((r) => setTimeout(r, 200));
+    await route.fulfill({ json: { iceServers: [turn] } }).catch(() => {});
+  });
+  await page.evaluate((url) => {
+    window.connection.createPeerRoom('OLD23');
+    window.connection.configureNetwork({
+      iceServers: [],
+      iceTransportPolicy: 'all',
+      signalingUrl: url,
+    });
+    window.connection.createPeerRoom('NEW23');
+  }, signalingUrl);
+  await expect
+    .poll(() => page.evaluate(() => window.connection.status))
+    .toBe('waiting_for_peer');
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.connection.roomCode)).toBe('NEW23');
+  expect(await page.evaluate(() => window.connection.errorMessage)).toBeNull();
 });

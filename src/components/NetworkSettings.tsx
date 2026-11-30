@@ -3,6 +3,7 @@ import {
   hasTurn,
   NetworkConfig,
   validateNetworkConfig,
+  resolveNetworkConfig,
 } from '../p2p/networkConfig';
 
 interface Props {
@@ -16,6 +17,10 @@ export function NetworkSettings({ config, disabled, onApply }: Props) {
     JSON.stringify(config.iceServers, null, 2)
   );
   const [signalingUrl, setSignalingUrl] = useState(config.signalingUrl);
+  const [credentialsUrl, setCredentialsUrl] = useState(
+    config.credentialsUrl || ''
+  );
+  const probeAbort = useRef<AbortController | null>(null);
   const [forceRelay, setForceRelay] = useState(
     config.iceTransportPolicy === 'relay'
   );
@@ -23,14 +28,23 @@ export function NetworkSettings({ config, disabled, onApply }: Props) {
   const [testing, setTesting] = useState(false);
   const probe = useRef<RTCPeerConnection | null>(null);
   const cancelProbe = useRef<(() => void) | null>(null);
-  useEffect(() => () => cancelProbe.current?.(), []);
+  useEffect(
+    () => () => {
+      probeAbort.current?.abort();
+      cancelProbe.current?.();
+    },
+    []
+  );
   useEffect(() => {
-    if (disabled) cancelProbe.current?.();
+    if (disabled) {
+      probeAbort.current?.abort();
+      cancelProbe.current?.();
+    }
   }, [disabled]);
   const readConfig = () => {
-    let iceServers: unknown;
+    let iceServers: unknown = [];
     try {
-      iceServers = JSON.parse(iceJson);
+      if (!credentialsUrl.trim()) iceServers = JSON.parse(iceJson);
     } catch {
       throw new Error(
         'ICE 配置不是有效 JSON，请粘贴服务商提供的 iceServers 数组。'
@@ -39,6 +53,7 @@ export function NetworkSettings({ config, disabled, onApply }: Props) {
     return validateNetworkConfig({
       iceServers,
       signalingUrl,
+      credentialsUrl,
       iceTransportPolicy: forceRelay ? 'relay' : 'all',
     });
   };
@@ -55,7 +70,11 @@ export function NetworkSettings({ config, disabled, onApply }: Props) {
   const testTurn = async () => {
     let pc: RTCPeerConnection | null = null;
     try {
-      const next = readConfig();
+      const draft = readConfig();
+      probeAbort.current = new AbortController();
+      setTesting(true);
+      setMessage('正在获取 TURN 凭据并申请中继地址…');
+      const next = await resolveNetworkConfig(draft, probeAbort.current.signal);
       if (!hasTurn(next)) throw new Error('请先配置 TURN 服务器及凭据。');
       setTesting(true);
       setMessage('正在向 TURN 申请中继地址…');
@@ -101,6 +120,7 @@ export function NetworkSettings({ config, disabled, onApply }: Props) {
       setMessage(error instanceof Error ? error.message : 'TURN 测试失败');
     } finally {
       cancelProbe.current?.();
+      probeAbort.current = null;
       pc?.close();
       probe.current = null;
       setTesting(false);
@@ -115,9 +135,11 @@ export function NetworkSettings({ config, disabled, onApply }: Props) {
       </summary>
       <div className="space-y-3 mt-3">
         <p className="text-stone-500 dark:text-zinc-400 leading-relaxed">
-          {hasTurn(config)
-            ? '已配置 TURN，直连失败时可尝试中继。'
-            : '尚未配置 TURN，复杂 NAT 下可能无法连接。'}
+          {config.credentialsUrl
+            ? '已配置自动 TURN 凭据接口，开房时自动获取。'
+            : hasTurn(config)
+              ? '已配置 TURN，直连失败时可尝试中继。'
+              : '尚未配置 TURN，复杂 NAT 下可能无法连接。'}
           手动交换凭据也需要可用的网络路径。
         </p>
         <fieldset
@@ -125,9 +147,25 @@ export function NetworkSettings({ config, disabled, onApply }: Props) {
           className="space-y-3 disabled:opacity-60"
         >
           <label className="block">
+            自动 TURN 凭据接口（Cloudflare Worker，推荐）
+            <input
+              aria-label="自动 TURN 凭据接口"
+              type="url"
+              value={credentialsUrl}
+              onChange={(event) => setCredentialsUrl(event.target.value)}
+              placeholder="https://gomoku-turn.example.com/ice"
+              className={inputClass}
+            />
+          </label>
+          <p className="text-stone-500">
+            填写接口后自动获取临时凭据，无需 Cloudflare 账号密码；下方 JSON
+            仅用于未配置接口时。
+          </p>
+          <label className="block">
             ICE 服务器 JSON（粘贴服务商的 iceServers 数组）
             <textarea
               aria-label="ICE 服务器 JSON"
+              disabled={!!credentialsUrl.trim()}
               rows={8}
               value={iceJson}
               onChange={(e) => setIceJson(e.target.value)}

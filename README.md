@@ -8,7 +8,13 @@
 
 PeerServer 是信令服务，负责交换连接信息；TURN 负责在直连失败时中继 WebRTC 数据，两者不能互相替代。公共信令节点也必须能被双方访问。手动交换 SDP 仅替代信令，不能绕过 NAT。
 
-## 最快配置方式：保留 GitHub Pages
+## Cloudflare Realtime TURN：自动获取凭据（推荐）
+
+不用给游戏填写 Cloudflare 登录账号或密码。项目包含 `workers/turn-credentials/`：一次性部署一个很小的 Cloudflare Worker，将 TURN key 的管理令牌保存在 Worker Secret，前端每次建立连接自动申请短期 TURN 使用凭据。
+
+按 [Worker 部署指南](workers/turn-credentials/README.md) 操作，然后在 GitHub Actions Repository Variable 设置 `VITE_ICE_CREDENTIALS_URL=https://你的Worker域名/ice` 并重新构建 Pages。玩家直接创建/加入房间，无需各自填写 TURN 配置。Worker 不承担棋局逻辑，网页仍在 GitHub Pages。
+
+## 手动配置其他 TURN 服务：保留 GitHub Pages
 
 1. 在支持标准 WebRTC 的 TURN 服务商处创建一组 **TURN 使用凭据**，取得 `iceServers` 数组（含 `urls`、`username`、`credential`）。Metered 等提供此类服务。不要使用其管理 API 密钥。
 2. 双方打开游戏的「网络设置（TURN / 信令节点）」，分别粘贴数组，点击「应用网络设置」。配置保留在当前标签页会话中，邀请链接不会携带凭据。不同浏览器、标签页需检查自己的配置。
@@ -40,6 +46,7 @@ TURN 只中继浏览器之间的 WebRTC DTLS 加密流量，不解密棋局或�
 
 本地将 `.env.example` 复制为 `.env.local`，设置 `VITE_ICE_SERVERS`（JSON 数组字符串）。可选：
 
+- `VITE_ICE_CREDENTIALS_URL`：自动临时凭据接口；设置后优先使用接口返回的 ICE 服务器，不使用手工配置的静态凭据。
 - `VITE_ICE_TRANSPORT_POLICY=all`：允许直连及 TURN（默认）；`relay`：只允许 TURN。
 - `VITE_PEER_SERVER_URL=https://peer.example.com/peerjs/`：自定义 **PeerServer** 的 HTTPS 地址及服务路径，留空使用 PeerJS 公共节点。此处不是 TURN 地址。
 

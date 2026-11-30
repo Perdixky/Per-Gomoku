@@ -4,6 +4,7 @@ export interface NetworkConfig {
   iceServers: RTCIceServer[];
   iceTransportPolicy: RTCIceTransportPolicy;
   signalingUrl: string;
+  credentialsUrl?: string;
 }
 
 const DEFAULT_ICE: RTCIceServer[] = [
@@ -94,13 +95,45 @@ export function validateNetworkConfig(value: unknown): NetworkConfig {
       );
     }
   }
+  const credentialsUrl =
+    typeof config.credentialsUrl === 'string'
+      ? config.credentialsUrl.trim()
+      : '';
+  if (credentialsUrl) {
+    let url: URL;
+    try {
+      url = new URL(credentialsUrl);
+    } catch {
+      throw new Error('凭据接口须为完整 HTTPS URL。');
+    }
+    if (
+      (url.protocol !== 'https:' &&
+        !(
+          url.protocol === 'http:' &&
+          ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+        )) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      throw new Error(
+        '凭据接口须使用 HTTPS，不得把密钥放在 URL 中（localhost 可用 HTTP）。'
+      );
+    }
+  }
   const result: NetworkConfig = {
     iceServers,
     iceTransportPolicy: config.iceTransportPolicy,
     signalingUrl,
+    credentialsUrl,
   };
-  if (result.iceTransportPolicy === 'relay' && !hasTurn(result)) {
-    throw new Error('强制 TURN 模式需要先配置 TURN 服务器。');
+  if (
+    result.iceTransportPolicy === 'relay' &&
+    !hasTurn(result) &&
+    !credentialsUrl
+  ) {
+    throw new Error('强制 TURN 模式需要先配置 TURN 服务器或自动凭据接口。');
   }
   return result;
 }
@@ -127,6 +160,7 @@ export function loadNetworkConfig(): NetworkConfig {
       : DEFAULT_ICE,
     iceTransportPolicy: env.VITE_ICE_TRANSPORT_POLICY || 'all',
     signalingUrl: env.VITE_PEER_SERVER_URL || '',
+    credentialsUrl: env.VITE_ICE_CREDENTIALS_URL || '',
   });
 }
 
@@ -165,4 +199,51 @@ export function connectionFailure(config: NetworkConfig): string {
   return hasTurn(config)
     ? 'WebRTC 连接失败：请检查 TURN 凭据是否过期、服务器是否可达；UDP 受限时请提供 TURN TCP 或 TURN TLS（通常为 443 端口）。'
     : 'WebRTC 连接失败：当前未配置 TURN。多层 NAT、对称 NAT 或 UDP 受限网络可能无法直连，请在「网络设置」配置 TURN；手动交换 SDP 不能绕过 NAT。';
+}
+
+// Keep provider management tokens on the credential service. Only short-lived ICE data reaches the browser.
+export async function resolveNetworkConfig(
+  config: NetworkConfig,
+  signal?: AbortSignal
+): Promise<NetworkConfig> {
+  if (!config.credentialsUrl) return config;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) throw new Error('连接已取消');
+  signal?.addEventListener('abort', abort, { once: true });
+  const timeout = setTimeout(abort, 12000);
+  try {
+    const response = await fetch(config.credentialsUrl, {
+      method: 'POST',
+      credentials: 'omit',
+      cache: 'no-store',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    if (!response.ok)
+      throw new Error(
+        response.status === 429
+          ? '凭据申请过于频繁，请稍后重试。'
+          : '无法获取 TURN 临时凭据，请检查 Worker 配置及可达性。'
+      );
+    const data = (await response.json()) as { iceServers?: unknown };
+    const resolved = validateNetworkConfig({
+      ...config,
+      iceServers: data.iceServers,
+      credentialsUrl: '',
+    });
+    if (!hasTurn(resolved)) throw new Error('凭据接口没有返回 TURN 服务器。');
+    return resolved;
+  } catch (error) {
+    if (signal?.aborted) throw new Error('连接已取消');
+    if (controller.signal.aborted)
+      throw new Error('TURN 凭据接口连接超时，请检查 Worker 是否可达。');
+    if (error instanceof TypeError)
+      throw new Error('TURN 凭据接口不可达，请检查网络及 Worker 的跨域配置。');
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', abort);
+  }
 }
