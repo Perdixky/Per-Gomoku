@@ -1,3 +1,4 @@
+import type { ConnectionRoute } from '../p2p/ice';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
@@ -43,6 +44,7 @@ interface MatchSidebarProps {
   appMode: AppMode;
   p2pStatus: P2PConnectionStatus;
   p2pMethod: ConnectionMethod;
+  connectionRoute: ConnectionRoute;
   roomCode: string;
   rttMs: number | null;
   blackName: string;
@@ -77,6 +79,7 @@ export const MatchSidebar: React.FC<MatchSidebarProps> = ({
   appMode,
   p2pStatus,
   p2pMethod,
+  connectionRoute,
   roomCode,
   rttMs,
   blackName,
@@ -168,7 +171,7 @@ export const MatchSidebar: React.FC<MatchSidebarProps> = ({
               aria-hidden="true"
             />
             <span className="font-medium text-[#1A1917] dark:text-white whitespace-nowrap">
-              {p2pMethod === 'manual_sdp' ? 'WebRTC 无信令直连' : 'P2P 已直连'}
+              {connectionRoute === 'relay' ? 'TURN 中继已连接' : connectionRoute === 'direct' ? 'WebRTC 已直连' : 'WebRTC 已连接'}
             </span>
             {roomCode && roomCode !== 'SDP-DIRECT' && (
               <>
@@ -595,7 +598,7 @@ export const MatchSidebar: React.FC<MatchSidebarProps> = ({
             <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2.5 thin-scrollbar">
               {chatMessages.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center text-xs text-stone-400 dark:text-zinc-500">
-                  <p>消息经由 WebRTC 点对点直传，不经过任何服务器。</p>
+                  <p>消息经由 WebRTC 端到端加密传输，可通过 TURN 中继。</p>
                 </div>
               ) : (
                 chatMessages.map((msg) =>
