@@ -62,13 +62,13 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
 
           <section className="space-y-1.5">
             <h3 className="text-sm font-semibold text-[#1A1917] dark:text-white">
-              03. 去中心化点对点通信原理
+              03. 联机通信原理
             </h3>
             <p>
-              本应用无需任何自建游戏后端服务器。联机对战基于 <strong>PeerJS</strong> 与原生浏览器 <strong>WebRTC DataChannel</strong> 实现：建立握手后，落子指令、实时光标、悔棋协商、步时同步与对话消息均在双方浏览器之间加密直传，延迟极低且完全保护隐私。
+              网页可托管在 GitHub Pages。房间号模式使用 PeerServer 交换连接信息，落子、光标、协商与聊天通过 WebRTC DataChannel 端到端加密传输。网络允许时直接连接，直连受限时需要配置 TURN 中继。
             </p>
             <p>
-              如处于无法访问公共信令节点的受限网络，可随时切换至「无信令直连」模式，通过手动交换一次 WebRTC SDP 凭据实现 100% 零服务器直连。
+              公共信令节点不可达时，可配置自有 PeerServer，或用「手动交换凭据」交换 SDP。手动握手不能绕过 NAT 或防火墙；双方应配置可达的 TURN，推荐同时提供 UDP、TCP 和 TLS 443 连接方式。
             </p>
           </section>
         </div>

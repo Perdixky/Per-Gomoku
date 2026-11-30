@@ -562,7 +562,7 @@ export default function App() {
           }),
         });
       } else {
-        appendSystemChat('已建立点对点加密直连，正在同步棋局...');
+        appendSystemChat('已建立 WebRTC 加密连接，正在同步棋局...');
       }
     },
     [appendSystemChat, buildSyncPayload]
@@ -990,7 +990,7 @@ export default function App() {
         ? `房间 ${p2p.roomCode} 等待对手加入`
         : p2p.status === 'connecting'
         ? '正在建立 WebRTC 点对点加密通道...'
-        : '创建房间或输入房号，开启零服务器实时对战';
+        : '创建房间或输入房号，开始好友对战';
     }
     if (gameStatus === 'black_win') {
       return `黑方（${blackName}）获胜 · ${getWinReasonText(winReason)}`;
@@ -1302,6 +1302,8 @@ export default function App() {
           <aside className="space-y-4">
             {showConnectionPanel && (
               <ConnectionPanel
+                networkConfig={p2p.networkConfig}
+                onConfigureNetwork={p2p.configureNetwork}
                 status={p2p.status}
                 role={p2p.role}
                 method={p2p.method}
@@ -1335,6 +1337,7 @@ export default function App() {
                 appMode={appMode}
                 p2pStatus={p2p.status}
                 p2pMethod={p2p.method}
+                connectionRoute={p2p.route}
                 roomCode={p2p.roomCode}
                 rttMs={p2p.rttMs}
                 blackName={blackName}

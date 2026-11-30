@@ -18,9 +18,13 @@ import {
   RuleMode,
   TimeControl,
 } from '../types/game';
+import { NetworkSettings } from './NetworkSettings';
+import { NetworkConfig } from '../p2p/networkConfig';
 import { normalizeRoomCode } from '../p2p/useP2PConnection';
 
 interface ConnectionPanelProps {
+  networkConfig: NetworkConfig;
+  onConfigureNetwork: (config: NetworkConfig) => void;
   status: P2PConnectionStatus;
   role: 'host' | 'guest' | null;
   method: ConnectionMethod;
@@ -42,8 +46,11 @@ interface ConnectionPanelProps {
 }
 
 export const ConnectionPanel: React.FC<ConnectionPanelProps> = ({
+  networkConfig,
+  onConfigureNetwork,
   status,
   role,
+  method,
   roomCode,
   errorMessage,
   playerName,
@@ -140,10 +147,10 @@ export const ConnectionPanel: React.FC<ConnectionPanelProps> = ({
       <div className="flex items-start justify-between gap-4">
         <div>
           <h2 className="text-base font-semibold text-[#1A1917] dark:text-[#F1EFEA]">
-            去中心化点对点联机
+            好友联机
           </h2>
           <p className="mt-1 text-xs text-stone-500 dark:text-zinc-400">
-            WebRTC DataChannel 浏览器直连 · 零游戏服务器中转
+            WebRTC 加密通信 · 支持 TURN 中继
           </p>
         </div>
 
@@ -183,7 +190,7 @@ export const ConnectionPanel: React.FC<ConnectionPanelProps> = ({
                 : 'text-stone-600 dark:text-zinc-400 hover:text-[#1A1917] dark:hover:text-white'
             }`}
           >
-            无信令直连
+            手动交换凭据
           </button>
         </div>
       </div>
@@ -287,6 +294,12 @@ export const ConnectionPanel: React.FC<ConnectionPanelProps> = ({
         </div>
       )}
 
+      <NetworkSettings
+        config={networkConfig}
+        onApply={onConfigureNetwork}
+        disabled={!['idle', 'error'].includes(status) || sdpBusy}
+      />
+
       {/* TAB 1: PeerJS Short Room Code */}
       {activeTab === 'peerjs' && (
         <div className="space-y-4 pt-1 border-t border-stone-100 dark:border-zinc-800/80">
@@ -300,7 +313,7 @@ export const ConnectionPanel: React.FC<ConnectionPanelProps> = ({
                       ? '正在注册 PeerJS 点对点节点...'
                       : status === 'reconnecting'
                       ? '正在重新连接信令节点...'
-                      : '房间已就绪，等待对手直连加入'}
+                      : '房间已就绪，等待对手加入'}
                   </span>
                 </div>
                 <button
@@ -378,7 +391,7 @@ export const ConnectionPanel: React.FC<ConnectionPanelProps> = ({
                     className="w-40 h-40 rounded-md bg-white p-1"
                   />
                   <span className="text-xs text-stone-500 dark:text-zinc-400">
-                    手机扫码即可直接点对点入局
+                    手机扫码即可加入房间
                   </span>
                 </div>
               )}
@@ -439,7 +452,7 @@ export const ConnectionPanel: React.FC<ConnectionPanelProps> = ({
           <div className="flex items-start gap-2 text-xs text-stone-600 dark:text-zinc-400">
             <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
             <p className="leading-relaxed">
-              完全不依赖任何信令服务器：通过聊天软件互发一次 WebRTC 握手凭据即可建立浏览器点对点加密通道。
+              通过聊天软件交换 WebRTC 握手凭据，可绕过不可达的信令节点。复杂 NAT 下仍需配置 TURN；请等待候选地址收集完成再复制。
             </p>
           </div>
 
@@ -468,6 +481,10 @@ export const ConnectionPanel: React.FC<ConnectionPanelProps> = ({
             </button>
           </div>
 
+          {sdpBusy && <p className="text-xs text-stone-500">正在收集完整连接地址，最多约 45 秒；请等待生成完成。</p>}
+          {method === 'manual_sdp' && status !== 'idle' && (
+            <button type="button" onClick={onDisconnect} className="text-xs text-[#C23B2B]">取消手动连接</button>
+          )}
           {sdpRoleTab === 'host' ? (
             <div className="space-y-3">
               <button
@@ -477,6 +494,8 @@ export const ConnectionPanel: React.FC<ConnectionPanelProps> = ({
                   setSdpBusy(true);
                   try {
                     await onCreateManualOffer();
+                  } catch {
+                    // The connection hook displays the failure.
                   } finally {
                     setSdpBusy(false);
                   }
@@ -536,7 +555,7 @@ export const ConnectionPanel: React.FC<ConnectionPanelProps> = ({
                     onClick={() => onCompleteManualAnswer(incomingAnswer)}
                     className="w-full py-2 text-xs font-medium rounded-lg bg-[#1A1917] dark:bg-[#F1EFEA] text-white dark:text-[#111214] disabled:opacity-45 hover:opacity-90 transition-opacity whitespace-nowrap"
                   >
-                    建立点对点直连
+                    完成握手并连接
                   </button>
                 </div>
               )}
@@ -560,6 +579,8 @@ export const ConnectionPanel: React.FC<ConnectionPanelProps> = ({
                   setSdpBusy(true);
                   try {
                     await onAcceptManualOffer(incomingOffer);
+                  } catch {
+                    // The connection hook displays the failure.
                   } finally {
                     setSdpBusy(false);
                   }
