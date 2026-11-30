@@ -25,13 +25,12 @@ jobs:
           sudo systemctl stop coturn
           relay_ip=$(hostname -I | awk '{print $1}')
           # Loopback peers are allowed only on this disposable CI runner.
-          sudo turnserver -c /dev/null --verbose --no-cli --no-tls --no-dtls --fingerprint --lt-cred-mech \
+          sudo turnserver -c /dev/null --no-cli --no-tls --no-dtls --fingerprint --lt-cred-mech \
             --realm=gomoku.test --user=gomoku:ci-only-password \
             --listening-ip=127.0.0.1 --relay-ip="$relay_ip" --allow-loopback-peers \
             --min-port=49160 --max-port=49200 --listening-port=3478 \
             --log-file=stdout --pidfile=/tmp/gomoku-turn.pid --userdb=/tmp/gomoku-turn.db > /tmp/gomoku-turn.log 2>&1 &
-          ss -lntup
-          node -e "const net = require('net'); let attempts = 0; function check() { const socket = net.connect(3478, '127.0.0.1', () => { socket.end(); }); socket.on('error', () => { if (++attempts > 40) process.exit(1); setTimeout(check, 250); }); } check();"
+          node -e "const net = require('net'); let attempts = 0; function check() { const socket = net.connect(3478, '127.0.0.1', () => { socket.destroy(); process.exit(0); }); socket.on('error', () => { if (++attempts > 40) process.exit(1); setTimeout(check, 250); }); } check();"
       - run: npm test
         env:
           TEST_TURN_URLS: '["turn:127.0.0.1:3478?transport=tcp"]'
@@ -41,4 +40,3 @@ jobs:
         if: failure()
         run: |
           cat /tmp/gomoku-turn.log || true
-          ss -lntup
