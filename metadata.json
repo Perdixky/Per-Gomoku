@@ -1,0 +1,6 @@
+{
+  "name": "弈境五子棋 · P2P 去中心化实时对战",
+  "description": "基于 PeerJS 与 WebRTC DataChannel 的完全去中心化网页多人五子棋，无需游戏服务器即可点对点实时对战，支持连珠禁手、步时计时、实时聊天与棋谱复盘。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
