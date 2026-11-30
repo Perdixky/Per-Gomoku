@@ -22,9 +22,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y coturn
+          sudo systemctl stop coturn
           relay_ip=$(hostname -I | awk '{print $1}')
           # Loopback peers are allowed only on this disposable CI runner.
-          turnserver --no-cli --no-tls --no-dtls --fingerprint --lt-cred-mech \
+          turnserver -c /dev/null --no-cli --no-tls --no-dtls --fingerprint --lt-cred-mech \
             --realm=gomoku.test --user=gomoku:ci-only-password \
             --listening-ip=127.0.0.1 --relay-ip="$relay_ip" --allow-loopback-peers \
             --min-port=49160 --max-port=49200 --listening-port=34780 \
@@ -35,3 +36,6 @@ jobs:
           TEST_TURN_URLS: '["turn:127.0.0.1:34780?transport=tcp"]'
           TEST_TURN_USERNAME: gomoku
           TEST_TURN_CREDENTIAL: ci-only-password
+      - name: Show TURN log on failure
+        if: failure()
+        run: cat /tmp/gomoku-turn.log || true

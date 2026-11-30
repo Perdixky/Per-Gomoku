@@ -11,9 +11,9 @@
 ```sh
 cd workers/turn-credentials
 npx wrangler@4 login
+npx wrangler@4 deploy
 npx wrangler@4 secret put TURN_KEY_ID
 npx wrangler@4 secret put TURN_KEY_API_TOKEN
-npx wrangler@4 deploy
 ```
 
 每条 `secret put` 在你本机终端提示时输入相应值，无需发给聊天助手。Wrangler 会在需要时创建 Worker；部署完成后记录其 HTTPS 地址。也可在 Cloudflare 控制台创建 Worker、粘贴源码，设置相同的 Secrets、Variables 和 Rate Limiting binding。
